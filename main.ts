@@ -17,7 +17,10 @@ import { basename, join, resolve } from 'node:path';
 
 const LIST_NAME = 'POSTS.json';
 const MAX_POSTS = 4;
-const ADDRESS = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})$/;
+// An address may arrive with what X's Share button adds: a tracking query (?s=20,
+// ?a=…&s=20) or a trailing slash. Neither is part of the post, so both are dropped
+// before the address is checked, and the list written holds the clean addresses.
+const ADDRESS = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d{1,25})(?:[/?#].*)?$/;
 
 const sourceDir = resolve(process.env.MAKEFUN_BOT_DIR ?? '/bot');
 const outputDir = resolve(process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
@@ -52,21 +55,21 @@ if (posts.length < 1 || posts.length > MAX_POSTS) {
 }
 
 const handles = new Set();
-const seen = new Set();
+const addresses = [];
 
 for (const value of posts) {
   if (typeof value !== 'string') {
     stop(`every entry of "posts" must be an address, found ${typeof value}`);
   }
-  const address = value.trim();
-  const parts = ADDRESS.exec(address);
+  const parts = ADDRESS.exec(value.trim());
   if (!parts) {
-    stop(`not the address of a post on x.com or twitter.com: ${address}`);
+    stop(`not the address of a post on x.com or twitter.com: ${value.trim()}`);
   }
-  if (seen.has(address)) {
+  const address = `https://x.com/${parts[1]}/status/${parts[2]}`;
+  if (addresses.includes(address)) {
     stop(`the same address twice: ${address}`);
   }
-  seen.add(address);
+  addresses.push(address);
   handles.add(parts[1].toLowerCase());
 }
 
@@ -74,9 +77,13 @@ if (handles.size !== 1) {
   stop(`every post must be by one X account, found ${handles.size}`);
 }
 
+// Canonical, so the same list always writes the same bytes, whatever tracking
+// parameters or line endings the repository's copy arrived with.
+const output = `${JSON.stringify({ posts: addresses }, null, 2)}\n`;
+
 try {
   mkdirSync(outputDir, { recursive: true });
-  writeFileSync(join(outputDir, basename(sourcePath)), bytes);
+  writeFileSync(join(outputDir, basename(sourcePath)), output);
 } catch (err) {
   stop(`cannot write ${LIST_NAME} to ${outputDir}: ${err.message}`);
 }
